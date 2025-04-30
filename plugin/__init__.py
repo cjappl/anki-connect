@@ -282,7 +282,14 @@ class AnkiConnect:
         elif duplicateOrEmpty == 2:
             if allowDuplicate:
                 return ankiNote
-            raise Exception('cannot create note because it is a duplicate')
+
+            id_string = ''
+            for name, value in ankiNote.items():
+                id_string += f"{name}: {value}, "
+
+            id_string = id_string[:-2]
+
+            raise Exception(f'cannot create note because it is a duplicate - {id_string}')
         elif duplicateOrEmpty == 0:
             return ankiNote
         else:
