@@ -54,6 +54,13 @@ from . import web, util
 # AnkiConnect
 #
 
+NOTE_STATUS_KEY = 'status'
+NOTE_STATUS_DUP_NOTE_ID_KEY = 'dup_note_id'
+
+NOTE_STATUS_SUCCESS = 'SUCCESS'
+NOTE_STATUS_EMPTY = 'EMPTY'
+NOTE_STATUS_DUPLICATE = 'DUPLICATE'
+
 class AnkiConnect:
     def __init__(self):
         self.log = None
@@ -277,20 +284,13 @@ class AnkiConnect:
             duplicateScopeCheckAllModels
         )
 
-        if duplicateOrEmpty == 1:
+        if duplicateOrEmpty[NOTE_STATUS_KEY] == NOTE_STATUS_EMPTY:
             raise Exception('cannot create note because it is empty')
-        elif duplicateOrEmpty == 2:
+        elif duplicateOrEmpty[NOTE_STATUS_KEY] == NOTE_STATUS_DUPLICATE:
             if allowDuplicate:
                 return ankiNote
-
-            id_string = ''
-            for name, value in ankiNote.items():
-                id_string += f"{name}: {value}, "
-
-            id_string = id_string[:-2]
-
-            raise Exception(f'cannot create note because it is a duplicate - {id_string}')
-        elif duplicateOrEmpty == 0:
+            raise Exception(f"Cannot create note because it is a duplicate of note ID {duplicateOrEmpty[NOTE_STATUS_DUP_NOTE_ID_KEY]}.")
+        elif duplicateOrEmpty[NOTE_STATUS_KEY] == NOTE_STATUS_SUCCESS:
             return ankiNote
         else:
             raise Exception('cannot create note for unknown reason')
@@ -306,18 +306,22 @@ class AnkiConnect:
         duplicateScopeCheckChildren,
         duplicateScopeCheckAllModels
     ):
-        # Returns: 1 if first is empty, 2 if first is a duplicate, 0 otherwise.
-
         # note.dupeOrEmpty returns if a note is a global duplicate with the specific model.
         # This is used as the default check, and the rest of this function is manually
         # checking if the note is a duplicate with additional options.
         if duplicateScope != 'deck' and not duplicateScopeCheckAllModels:
-            return note.dupeOrEmpty() or 0
+            dupeResult = note.dupeOrEmpty()
+            if dupeResult == 0:
+                return {NOTE_STATUS_KEY: NOTE_STATUS_SUCCESS}
+            elif dupeResult == 1:
+                return {NOTE_STATUS_KEY: NOTE_STATUS_EMPTY}
+            elif dupeResult == 2:
+                return {NOTE_STATUS_KEY: NOTE_STATUS_DUPLICATE, NOTE_STATUS_DUP_NOTE_ID_KEY: note.id}
 
         # Primary field for uniqueness
         val = note.fields[0]
         if not val.strip():
-            return 1
+            return {NOTE_STATUS_KEY: NOTE_STATUS_EMPTY}
         csum = anki.utils.field_checksum(val)
 
         # Create dictionary of deck ids
@@ -328,7 +332,7 @@ class AnkiConnect:
                 deck2 = collection.decks.by_name(duplicateScopeDeckName)
                 if deck2 is None:
                     # Invalid deck, so cannot be duplicate
-                    return 0
+                    return {NOTE_STATUS_KEY: NOTE_STATUS_SUCCESS}
                 did = deck2['id']
 
             dids = {did: True}
@@ -350,14 +354,14 @@ class AnkiConnect:
         for noteId in note.col.db.list(query, *queryArgs):
             if dids is None:
                 # Duplicate note exists in the collection
-                return 2
+                return {NOTE_STATUS_KEY: NOTE_STATUS_DUPLICATE, NOTE_STATUS_DUP_NOTE_ID_KEY: noteId}
             # Validate that a card exists in one of the specified decks
             for cardDeckId in note.col.db.list('select did from cards where nid=?', noteId):
                 if cardDeckId in dids:
-                    return 2
+                    return {NOTE_STATUS_KEY: NOTE_STATUS_DUPLICATE, NOTE_STATUS_DUP_NOTE_ID_KEY: noteId}
 
         # Not a duplicate
-        return 0
+        return {NOTE_STATUS_KEY: NOTE_STATUS_SUCCESS}
 
     def raiseNotFoundError(self, errorMsg):
         if anki_version < (2, 1, 55):
